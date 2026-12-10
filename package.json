@@ -8,10 +8,12 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
+    "postbuild": "node scripts/sourcemap-hygiene.mjs dist",
     "build:dirty": "vite build",
     "test": "vitest",
     "test:ui": "vitest --ui",
     "test:run": "vitest run",
+    "test:lab": "node scripts/lab/lab-regression.mjs",
     "lint": "eslint src --ext .ts,.vue",
     "lint:fix": "eslint src --ext .ts,.vue --fix",
     "contributors": "node scripts/contributors.mjs"

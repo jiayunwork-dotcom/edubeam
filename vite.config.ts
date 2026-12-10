@@ -46,6 +46,16 @@ export default defineConfig({
     }),
     VitePWA({
       /*
+       * A hand-written worker (src/sw.ts) owns the routing via injectManifest.
+       * The generated generateSW worker registered one all-navigations
+       * NavigationRoute with no denylist: opening `/lab/blue/sw.js.map?audit=1`
+       * offline answered with the cached index.html, and a deep link with an
+       * extra path segment (`draft.map/review`) resolved the shell's relative
+       * `./assets/...` under that segment. src/sw.ts 404s real `.map` paths and
+       * rewrites the shell with a `<base>` pinned to the worker's own mount
+       * root, so one relative build copied to /lab/blue and /lab/green keeps
+       * each mount's scope and assets.
+       *
        * The update prompt owns the registration.
        *
        * `injectRegister: 'script'` used to emit registerSW.js and register the worker from
@@ -55,11 +65,17 @@ export default defineConfig({
        * ran forever - a hard reload was the only way out. One registration, and it is the one the
        * prompt can talk to.
        */
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       injectRegister: null,
-      workbox: {
+      injectManifest: {
         // The app bundle is a single chunk slightly over workbox's 2 MiB default; without
         // this it would be dropped from the precache and the app would stop working offline.
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        // The worker ships no map; the app chunk maps are uploaded by the Sentry
+        // plugin and removed from dist by the postbuild hygiene step.
+        sourcemap: false,
       },
       manifest: {
         name: 'EduBeam',
@@ -89,6 +105,21 @@ export default defineConfig({
     sentryVitePlugin({
       org: 'ctu-prague',
       project: 'edubeam-app',
+      // Upload settings are intentionally not hard-coded. With no
+      // SENTRY_AUTH_TOKEN the plugin warns and uploads nothing (the ordinary
+      // and VITE_BASE builds both succeed and never touch a receiver); set
+      // SENTRY_AUTH_TOKEN plus SENTRY_URL (e.g. a local Sentry-compatible
+      // receiver) to upload this build's maps.
+      telemetry: false,
+      release: {
+        name: `edubeam-${packageJson.version}-${commitHash.slice(0, 7)}`,
+      },
+      sourcemaps: {
+        // The maps Vite emits for the app chunks. The upload runs in the
+        // plugin's writeBundle hook; npm's postbuild hygiene then deletes the
+        // maps from dist, so the release never serves them.
+        assets: ['dist/assets/**/*.js', 'dist/assets/**/*.js.map'],
+      },
     }),
   ],
 
@@ -114,16 +145,17 @@ export default defineConfig({
 
   build: {
     /*
-     * Generated for Sentry, but not pointed at from the bundle.
+     * Maps are generated for the Sentry upload only.
      *
-     * The maps are uploaded during the build and then deleted, so nothing serves them - while every
-     * chunk still ended with a `sourceMappingURL` comment naming one. A browser with developer
-     * tools open asks for it, the SPA fallback answers a missing file with index.html, and the tool
-     * reports a source map that begins with "<" and is not JSON.
-     *
-     * "hidden" writes the maps for the upload and leaves the comment out, which is what the two
-     * halves of that want: Sentry can still name a line of the source, and no one else goes looking
-     * for a file that was never meant to be public.
+     * "hidden" writes the `.map` files for the plugin's upload but leaves the
+     * `sourceMappingURL` comment out of every chunk: a browser with devtools
+     * open must not go looking for a file that was never meant to be public.
+     * The maps themselves still land in dist during the build; the Sentry
+     * plugin uploads them from its writeBundle hook, and the `postbuild` step
+     * (`scripts/sourcemap-hygiene.mjs`) deletes every `*.map` and strips any
+     * residual mapping comment before dist is published. With no Sentry
+     * token the plugin uploads nothing and the same hygiene step still leaves
+     * a map-free release.
      */
     sourcemap: 'hidden',
   },
